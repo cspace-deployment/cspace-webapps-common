@@ -164,12 +164,12 @@ def getBlobsFromDB(config, startdate, enddate, binariesrepo):
          ON (h1.id = c.id)
       INNER JOIN collectionspace_core cc
         ON (cc.id = b.id)
-    WHERE cc.updatedat between '%s'  AND '%s'
-    """ % (startdate, enddate)
+    WHERE cc.updatedat between %s AND %s
+    """
 
     try:
         objects.execute('set statement_timeout to 600000')
-        objects.execute(query)
+        objects.execute(query, (startdate, enddate))
         records = []
         for r in objects.fetchall():
             tif = {}
