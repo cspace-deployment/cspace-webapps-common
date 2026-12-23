@@ -32,6 +32,9 @@ config = cspace.getConfig(path.join(settings.BASE_DIR, 'config'), 'internal')
 fielddefinitions = config.get('search', 'FIELDDEFINITIONS')
 prmz = loadFields(fielddefinitions, prmz)
 
+# this webapp is for signed-in staff only, so its images come from the staff address
+prmz.IMAGESERVER = prmz.STAFF_IMAGESERVER
+
 
 def direct(request):
     return redirect('search/')

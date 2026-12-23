@@ -15,7 +15,7 @@ The following components are provided with this project:
 
 * grouper - helps manage group membership of collectionobjects
 * imagebrowser - a "lightbox-like" app that tiles images based on a keyword query to Solr backend
-* imageserver - cacheing proxy server to serve images from CSpace server
+* imageserver - cacheing proxy server to serve images from CSpace server. It can also serve images at a second address, for signed-in users only: see "Images for signed-in staff", below
 * imaginator - "google-lookalike" search app -- provides "N blue links" for a keyword search
 * ireports - interface to installed reports that take inputs other than CSIDs
 * internal - internal (authenticating) search appliance
@@ -366,6 +366,16 @@ TITLE               = Imaginator
 You should make a version of each of the config files that you'll need, with values appropriate to your specific deployment and tenant.
 
 The sample config files included with the project in `config.examples` point to `nightly.collectionspace.org`. These provide some limited functionality: `simplesearch` works, as does the single brain-damaged `iReport` that comes with CollectionSpace proper. The `service` webapp works, but note it has no config file: it accesses the server defined in the project's  authentication configuration in `main.cfg`.
+
+##### Images for signed-in staff
+
+A museum can serve images to signed-in staff at an address of their own, for webapps that only staff can use, like `internal`. Anyone who isn't signed in gets the "image unavailable" picture there. To turn it on:
+
+1. In the museum's `project_urls.py`, add `path('staffimages/', include('imageserver.staff_urls'), name='staffimages')`.
+2. In its `common.cfg`, set `STAFF_IMAGESERVER` to that address without the host name, e.g. `/pahma/staffimages`. Each server then uses its own sign-in. On a server, that file is the one in the server's own config directory, which a deployment doesn't change.
+3. Restart the webapp.
+
+Without `STAFF_IMAGESERVER`, those webapps use `IMAGESERVER`, like the others.
 
 ### Starting and Stopping Development Servers
 

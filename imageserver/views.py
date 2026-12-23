@@ -148,3 +148,46 @@ def get_image(request, image):
     response['X-Frame-Options'] = 'ALLOWALL'
     response['Access-Control-Allow-Origin'] = '*'
     return response
+
+
+# the only paths the staff address serves: a blob's file, or one of its derivatives
+STAFF_IMAGE_PATH = re.compile(r'blobs/[0-9A-Za-z-]+/(derivatives/[0-9A-Za-z_]+/)?content')
+
+
+def unavailable_image():
+    """
+    The museum's "image unavailable" picture, with status 403. If the picture can't be read, the response is empty.
+    """
+    try:
+        with open(path.join(settings.STATIC_ROOT, 'cspace_django_site/images', imageunavailable), 'rb') as f:
+            data = f.read()
+    except Exception:
+        data = b''
+    return HttpResponse(data, content_type='image/%s' % unavailable_mime_type, status=403)
+
+
+def get_staff_image(request, image):
+    """
+    Serves an image to a signed-in user. Everyone else gets the "image unavailable" picture, not the sign-in page:
+    a page can't show a sign-in form in place of an image.
+
+    It refuses by default: only a successful check of the sign-in lets a request through, and any error refuses it.
+    """
+    allowed = False
+    try:
+        allowed = request.user.is_authenticated is True and STAFF_IMAGE_PATH.fullmatch(image) is not None
+    except Exception:
+        loginfo('staffimages', 'could not check the sign-in', {}, {})
+
+    if allowed:
+        response = get_image(request, image)
+        # get_image lets any site's pages read and frame its images; these are for our own pages only
+        del response['Access-Control-Allow-Origin']
+        response['X-Frame-Options'] = 'SAMEORIGIN'
+    else:
+        loginfo('staffimages', 'refused', {}, {})
+        response = unavailable_image()
+
+    # never kept by a shared cache, or by the browser after the user signs out
+    response['Cache-Control'] = 'private, no-store'
+    return response

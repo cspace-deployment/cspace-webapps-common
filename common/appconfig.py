@@ -164,6 +164,9 @@ def loadConfiguration(configFileName):
         prmz.MAXFACETS = int(config.get('search', 'MAXFACETS'))
         prmz.EMAILABLEURL = config.get('search', 'EMAILABLEURL')
         prmz.IMAGESERVER = config.get('search', 'IMAGESERVER')
+        # the image address for webapps that only signed-in staff can use (see imageserver/staff_urls.py).
+        # if it isn't set, those webapps use IMAGESERVER, like the others.
+        prmz.STAFF_IMAGESERVER = config.get('search', 'STAFF_IMAGESERVER', fallback='') or prmz.IMAGESERVER
         prmz.CSPACESERVER = config.get('search', 'CSPACESERVER')
         prmz.INSTITUTION = config.get('search', 'INSTITUTION')
         prmz.BMAPPERSERVER = config.get('search', 'BMAPPERSERVER')
