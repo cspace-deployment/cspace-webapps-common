@@ -34,14 +34,20 @@ done
 # run it
 echo starting bmu re-rerun
 time /var/www/${MUSEUM}/uploadmedia/postblob.sh ${MUSEUM} ${JOB_PREFIX} uploadmedia_batch  >> /cspace/bmu/${MUSEUM}/batches.log 2>&1
-# set env vars (using bmu config file)
-perl -pe 's/ *= */=/g;s/^(\w+)/export \1/;s/^\[/#[/' /var/www/ucjeps/config/uploadmedia_batch.cfg > /tmp/bmu.cfg
-source /tmp/bmu.cfg
-rm /tmp/bmu.cfg
+# set env vars (using bmu config file), without writing them to a temporary file
+eval "$(perl -pe 's/ *= */=/g;s/^(\w+)/export \1/;s/^\[/#[/' /var/www/ucjeps/config/uploadmedia_batch.cfg)"
+# curl reads the credentials from its standard input (-K -), so they are never
+# on a command line (visible to other accounts) or in this script's output
+curl_credentials() {
+  local credentials="${username}:${password}"
+  credentials=${credentials//\\/\\\\}
+  credentials=${credentials//\"/\\\"}
+  printf 'user = "%s"\n' "${credentials}"
+}
 echo "deleting `wc -l ${BMU_DIR}/${JOB}.savedmediacsids.csv | cut -f1 -d " "` previous images"
 for CSID in `cat ${BMU_DIR}/${JOB}.savedmediacsids.csv`
 do
-  echo curl -S --stderr - -X DELETE https://${hostname}/cspace-services/media/$CSID --basic -u "<redacted>"
-  curl -S --stderr - -X DELETE https://${hostname}/cspace-services/media/$CSID --basic -u "${username}:${password}"
+  echo curl -S --stderr - -X DELETE https://${hostname}/cspace-services/media/$CSID --basic
+  curl_credentials | curl -S --stderr - -X DELETE https://${hostname}/cspace-services/media/$CSID --basic -K -
 done
 # tidy up
