@@ -377,6 +377,31 @@ A museum can serve images to signed-in staff at an address of their own, for web
 
 Without `STAFF_IMAGESERVER`, those webapps use `IMAGESERVER`, like the others.
 
+The images come from CollectionSpace, unless the museum's come from Serena:
+
+###### Staff images from Serena
+
+[Serena](https://github.com/ets-berkeley-edu/cspace-media-server) can serve these images instead. The webapp still checks the sign-in for every image, then redirects to Serena with a signed link that is good for one minute. Serena records who was sent which image that isn't public, by a code that the webapp makes from the username; it never gets the username. Tell the museum's staff about that record before turning this on.
+
+1. Ask Serena's administrators to turn on staff images for the museum. They send you a key ID and a key.
+2. Make the webapps' own key for the codes, once for each museum, separate for QA and production, with `openssl rand -base64 32`. Keep it when Serena's key is replaced, since a new one would change everyone's code. Give it only to the people who may read Serena's viewing record.
+3. Put a `staffimages.cfg` in the server's own config directory, the one a deployment doesn't change, readable only by the account the webapps run as (`chmod 600`):
+
+    ```
+    [serena]
+    server     = https://serena.example.edu
+    museum     = pahma
+    key_id     = <the key ID from step 1>
+    key        = <the key from step 1>
+    person_key = <the key from step 2>
+    ```
+
+4. Restart the webapp.
+
+**Never commit this file, in this repository or in the museums' one: both keys are secret, and both repositories are public.**
+
+If the file is there but something in it is missing or not valid, nobody gets staff images, and the log says which setting is wrong, without its value. To go back to CollectionSpace, remove the file and restart the webapp. Don't use this yet for a museum whose images Serena watermarks: Serena doesn't serve those sizes to staff.
+
 ### Starting and Stopping Development Servers
 
 You have deployed the code from GitHub to the directory it will be executed in (or, you've cloned or forked this repo
