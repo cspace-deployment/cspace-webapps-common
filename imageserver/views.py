@@ -1,10 +1,11 @@
 __author__ = 'jblowe'
 
 # from django.contrib.auth.decorators import login_required
-from django.http import HttpResponse
+from django.http import HttpResponse, HttpResponseRedirect
 from common import cspace # we use the config file reading function
 from common.utils import loginfo
 from cspace_django_site import settings
+from imageserver import serena
 
 from os import path
 import urllib
@@ -61,6 +62,20 @@ try:
 except:
     loginfo('imageserver','No derivatives are restricted', {}, {})
     derivatives_served = None
+
+# where signed-in staff get their images: from Serena if staffimages.cfg says so, otherwise from CollectionSpace.
+# if that file is there but can't be used, staff get no images until it's fixed: Serena keeps the record of who was sent
+# which image, and going back to CollectionSpace would skip it without anyone noticing.
+staff_links = None
+staff_links_broken = False
+try:
+    staff_links = serena.load(path.join(settings.BASE_DIR, 'config'))
+    if staff_links:
+        loginfo('staffimages', 'staff images come from Serena', {}, {})
+except Exception as inst:
+    staff_links_broken = True
+    reason = inst if isinstance(inst, serena.BadSettings) else type(inst).__name__
+    loginfo('staffimages', 'configuration problem. no staff images are served: %s' % reason, {}, {})
 
 # loosely based on https://stackoverflow.com/questions/32034160/creating-a-watermark-in-python
 from wand.image import Image
@@ -166,10 +181,26 @@ def unavailable_image():
     return HttpResponse(data, content_type='image/%s' % unavailable_mime_type, status=403)
 
 
+def redirect_to_serena(request, image):
+    """
+    Sends a signed-in user to Serena for the image, with a signed link. Any error refuses it.
+    """
+    try:
+        response = HttpResponseRedirect(staff_links.link(image, request.user.get_username()))
+    except Exception as inst:
+        # only the error's type: its message could quote the username
+        loginfo('staffimages', 'could not sign a link: %s' % type(inst).__name__, {}, {})
+        return unavailable_image()
+    # never the link itself: whoever has it can open the image for a minute
+    loginfo('staffimages', 'sent to Serena :: - :: %s' % image, {}, {})
+    return response
+
+
 def get_staff_image(request, image):
     """
-    Serves an image to a signed-in user. Everyone else gets the "image unavailable" picture, not the sign-in page:
-    a page can't show a sign-in form in place of an image.
+    Serves an image to a signed-in user, from Serena if staffimages.cfg is set up, otherwise from CollectionSpace.
+    Everyone else gets the "image unavailable" picture, not the sign-in page: a page can't show a sign-in form in place
+    of an image.
 
     It refuses by default: only a successful check of the sign-in lets a request through, and any error refuses it.
     """
@@ -179,14 +210,16 @@ def get_staff_image(request, image):
     except Exception:
         loginfo('staffimages', 'could not check the sign-in', {}, {})
 
-    if allowed:
+    if not allowed or staff_links_broken:
+        loginfo('staffimages', 'refused', {}, {})
+        response = unavailable_image()
+    elif staff_links:
+        response = redirect_to_serena(request, image)
+    else:
         response = get_image(request, image)
         # get_image lets any site's pages read and frame its images; these are for our own pages only
         del response['Access-Control-Allow-Origin']
         response['X-Frame-Options'] = 'SAMEORIGIN'
-    else:
-        loginfo('staffimages', 'refused', {}, {})
-        response = unavailable_image()
 
     # never kept by a shared cache, or by the browser after the user signs out
     response['Cache-Control'] = 'private, no-store'
