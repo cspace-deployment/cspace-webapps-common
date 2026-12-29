@@ -402,6 +402,31 @@ The images come from CollectionSpace, unless the museum's come from Serena:
 
 If the file is there but something in it is missing or not valid, nobody gets staff images, and the log says which setting is wrong, without its value. To go back to CollectionSpace, remove the file and restart the webapp. Don't use this yet for a museum whose images Serena watermarks: Serena doesn't serve those sizes to staff.
 
+##### Switching the imageserver off
+
+A museum whose images come from somewhere else can switch its imageserver off without removing it. The imageserver then never asks CollectionSpace for an image: every request that it would have fetched gets the "image unavailable" picture, with status 404. It's on unless this is set:
+
+1. In the museum's `imageserver.cfg`, add this line to the `[info]` section, with nothing else on the line:
+
+    ```
+    switched_off = yes
+    ```
+
+    On a server, that file is the one in the server's own config directory, which a deployment doesn't change.
+2. Restart the webapp. On the UCB servers, `touch /var/www/<museum>/cspace_django_site/wsgi.py` does it.
+
+To switch it back on, change the line to `switched_off = no`, or remove it, and restart the webapp. If the value isn't `yes` or `no` (or `true`/`false`, `on`/`off`, `1`/`0`), the imageserver stays on and the log says so.
+
+What stays the same: images that the museum doesn't serve to the public are still refused, and signed-in staff whose images come from Serena still get them. Staff images that come from CollectionSpace stop too.
+
+Each request that gets the picture is logged, with the image's path and the page that asked for it:
+
+```
+imageserver :: switched off :: - :: blobs/5dbc3c43-b765-4c10-9d5d/derivatives/Medium/content :: from https://www.example.org/page
+```
+
+The log line has no username, IP address or query string. For another site's page, browsers usually send only the site's name.
+
 ### Starting and Stopping Development Servers
 
 You have deployed the code from GitHub to the directory it will be executed in (or, you've cloned or forked this repo
