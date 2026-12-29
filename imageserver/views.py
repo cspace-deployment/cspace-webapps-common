@@ -8,6 +8,8 @@ from cspace_django_site import settings
 from imageserver import serena
 
 from os import path
+from urllib.parse import quote, unquote, urlsplit
+import ipaddress
 import urllib
 import time
 import logging
@@ -63,6 +65,24 @@ except:
     loginfo('imageserver','No derivatives are restricted', {}, {})
     derivatives_served = None
 
+
+def is_switched_off(config):
+    """
+    Whether imageserver.cfg switches the imageserver off. Only a clear yes does: a missing setting, or one that can't be
+    understood, leaves it on.
+    """
+    try:
+        return config.getboolean('info', 'switched_off', fallback=False)
+    except ValueError:
+        loginfo('imageserver', 'configuration problem. switched_off is not yes or no: images are still served', {}, {})
+        return False
+
+
+# while it's off, nothing is fetched from CollectionSpace: see switched_off_image
+switched_off = is_switched_off(config)
+if switched_off:
+    loginfo('imageserver', 'switched off: no images are fetched from CollectionSpace', {}, {})
+
 # where signed-in staff get their images: from Serena if staffimages.cfg says so, otherwise from CollectionSpace.
 # if that file is there but can't be used, staff get no images until it's fixed: Serena keeps the record of who was sent
 # which image, and going back to CollectionSpace would skip it without anyone noticing.
@@ -96,6 +116,55 @@ def add_watermark(image1, image2):
             return background.make_blob()
 
 
+def for_log(address):
+    """
+    The part of an address, or of a path, that may be logged: no query string, and nothing that looks like an email
+    address. Line breaks, spaces and other unusual characters are percent-encoded, so it can't add a line or a field.
+    """
+    address = re.split('[?#]', unquote(address), maxsplit=1)[0]
+    address = '/'.join('-' if '@' in part else part for part in address.split('/'))
+    return quote(address, safe="/:|~!$&'()*+,;=", errors='replace')
+
+
+def referring_page(request):
+    """
+    The page that asked for the image, ready to log, or - if the browser didn't say or it can't be used. Browsers
+    usually name only the site, not the page, when it's someone else's.
+    """
+    try:
+        page = urlsplit(request.META.get('HTTP_REFERER', ''))
+        host = page.hostname  # without any username and password
+        if not host:
+            return '-'
+        try:
+            ipaddress.ip_address(host)
+            host = 'ip-address'
+        except ValueError:
+            pass
+        return for_log('%s://%s%s' % (page.scheme, host, page.path))
+    except ValueError:
+        return '-'
+
+
+def switched_off_image(request, image):
+    """
+    What a request that would have fetched an image gets while the imageserver is switched off: the "image unavailable"
+    picture, with status 404. Browsers show the picture whatever the status is, so other sites' pages show it, not a
+    broken image, while search engines and link checkers learn that the image isn't here. 404 doesn't say it's gone for
+    good, as 410 would: the imageserver can be switched back on.
+    """
+    loginfo('imageserver', 'switched off :: - :: %s :: from %s' % (for_log(image), referring_page(request)), {}, {})
+    response = unavailable_image(status=404)
+    # Django would also log each 404 itself, with the path as it came
+    response._has_been_logged = True
+    # as for an image, so that pages that frame it or read it can show the picture too
+    response['X-Frame-Options'] = 'ALLOWALL'
+    response['Access-Control-Allow-Origin'] = '*'
+    # never kept, so that images are back as soon as the imageserver is switched back on
+    response['Cache-Control'] = 'no-store'
+    return response
+
+
 # @login_required()
 def get_image(request, image):
     elapsedtime = time.time()
@@ -119,6 +188,9 @@ def get_image(request, image):
             <br/>&nbsp;[not authorized]
             </div>'''
                 return HttpResponse(html, content_type='text/html')
+
+        if switched_off:
+            return switched_off_image(request, image)
 
         passman = urllib.request.HTTPPasswordMgr()
         passman.add_password(realm, server, username, password)
@@ -169,16 +241,16 @@ def get_image(request, image):
 STAFF_IMAGE_PATH = re.compile(r'blobs/[0-9A-Za-z-]+/(derivatives/[0-9A-Za-z_]+/)?content')
 
 
-def unavailable_image():
+def unavailable_image(status=403):
     """
-    The museum's "image unavailable" picture, with status 403. If the picture can't be read, the response is empty.
+    The museum's "image unavailable" picture, with an error status. If the picture can't be read, the response is empty.
     """
     try:
         with open(path.join(settings.STATIC_ROOT, 'cspace_django_site/images', imageunavailable), 'rb') as f:
             data = f.read()
     except Exception:
         data = b''
-    return HttpResponse(data, content_type='image/%s' % unavailable_mime_type, status=403)
+    return HttpResponse(data, content_type='image/%s' % unavailable_mime_type, status=status)
 
 
 def redirect_to_serena(request, image):
@@ -199,6 +271,7 @@ def redirect_to_serena(request, image):
 def get_staff_image(request, image):
     """
     Serves an image to a signed-in user, from Serena if staffimages.cfg is set up, otherwise from CollectionSpace.
+    Switching the imageserver off stops only the second: links to Serena still work.
     Everyone else gets the "image unavailable" picture, not the sign-in page: a page can't show a sign-in form in place
     of an image.
 

@@ -1,5 +1,6 @@
 """
-Tests for the images served to signed-in staff. Run them in a deployed project: python manage.py test imageserver
+Tests for the images served to signed-in staff, and for switching the imageserver off. Run them in a deployed
+project: python manage.py test imageserver
 CollectionSpace is never called: the tests replace the request to it.
 """
 
@@ -20,7 +21,8 @@ from common import appconfig
 from cspace_django_site import settings
 from imageserver import serena, views
 
-urlpatterns = [url_path('staffimages/', include('imageserver.staff_urls'))]
+urlpatterns = [url_path('staffimages/', include('imageserver.staff_urls')),
+               url_path('imageserver/', include('imageserver.urls'))]
 
 CSID = '5dbc3c43-b765-4c10-9d5d'
 THUMBNAIL = 'blobs/%s/derivatives/Thumbnail/content' % CSID
@@ -223,6 +225,160 @@ class StaffImagesFromSerena(TestCase):
         self.sign_in()
         with mock.patch.object(views, 'staff_links', None), mock.patch.object(views, 'staff_links_broken', True):
             self.assertRefused(self.get())
+
+
+@override_settings(ROOT_URLCONF='imageserver.tests')
+@mock.patch.object(settings, 'STATIC_ROOT', IMAGES)
+@mock.patch.object(views, 'imageunavailable', '404.svg')
+@mock.patch.object(views, 'unavailable_mime_type', 'svg+xml')
+@mock.patch.object(views, 'derivatives_served', ['Thumbnail', 'Medium'])
+@mock.patch.object(views, 'watermark', False)
+@mock.patch.object(views, 'staff_links', None)
+@mock.patch.object(views, 'staff_links_broken', False)
+@mock.patch.object(views, 'switched_off', True)
+class SwitchedOff(TestCase):
+
+    def setUp(self):
+        patcher = mock.patch('imageserver.views.urllib.request.urlopen', side_effect=lambda url: FakeAnswer(PICTURE))
+        self.urlopen = patcher.start()
+        self.addCleanup(patcher.stop)
+        with open(path.join(IMAGES, 'cspace_django_site/images/404.svg'), 'rb') as f:
+            self.unavailable = f.read()
+
+    def sign_in(self):
+        user = User.objects.create_user('staff@example.edu')
+        self.client.force_login(user, backend='django.contrib.auth.backends.ModelBackend')
+
+    def get(self, address='/imageserver/' + THUMBNAIL, **headers):
+        return self.client.get(address, **headers)
+
+    def logged(self, address='/imageserver/' + THUMBNAIL, **headers):
+        """Every line that this request logs, by any logger, as the log file would have them."""
+        with self.assertLogs(level='INFO') as log:
+            self.get(address, **headers)
+        return [record.getMessage() for record in log.records]
+
+    def assertUnavailable(self, response):
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(response['Content-Type'], 'image/svg+xml')
+        self.assertEqual(response.content, self.unavailable)
+        self.urlopen.assert_not_called()
+
+    def test_off(self):
+        for image in THUMBNAIL, 'blobs/%s/derivatives/Medium/content' % CSID, 'media/Thumbnail':
+            with self.subTest(image=image):
+                self.assertUnavailable(self.get('/imageserver/' + image))
+
+    def test_off_when_signed_in(self):
+        self.sign_in()
+        self.assertUnavailable(self.get('/imageserver/blobs/%s/content' % CSID))
+
+    def test_headers(self):
+        response = self.get()
+        self.assertEqual(response['Cache-Control'], 'no-store')
+        self.assertEqual(response['Access-Control-Allow-Origin'], '*')
+        self.assertEqual(response['X-Frame-Options'], 'ALLOWALL')
+
+    def test_the_picture_gets_no_watermark(self):
+        with mock.patch.object(views, 'watermark', True), mock.patch.object(views, 'add_watermark') as add_watermark:
+            self.assertUnavailable(self.get())
+        add_watermark.assert_not_called()
+
+    def test_off_even_without_the_picture(self):
+        with mock.patch.object(views, 'imageunavailable', 'no-such-file.svg'):
+            response = self.get()
+        self.assertEqual((response.status_code, response.content), (404, b''))
+        self.urlopen.assert_not_called()
+
+    def test_images_that_are_not_public_are_refused_as_before(self):
+        address = '/imageserver/blobs/%s/derivatives/OriginalJpeg/content' % CSID
+        off = self.get(address)
+        with mock.patch.object(views, 'switched_off', False):
+            on = self.get(address)
+        self.assertIn(b'not authorized', off.content)
+        self.assertEqual((off.status_code, off.content), (on.status_code, on.content))
+        self.urlopen.assert_not_called()
+
+    def test_on(self):
+        with mock.patch.object(views, 'switched_off', False):
+            response = self.get()
+            self.assertNotIn('switched off', str(self.logged()))
+        self.assertEqual((response.status_code, response.content), (200, PICTURE))
+        self.assertTrue(self.urlopen.call_args[0][0].endswith('/cspace-services/' + THUMBNAIL))
+
+    def test_staff_images_from_serena_still_work(self):
+        self.sign_in()
+        with mock.patch.object(views, 'staff_links', serena.StaffLinks(**SERENA)):
+            response = self.get('/staffimages/' + THUMBNAIL)
+        self.assertEqual(response.status_code, 302)
+        self.assertTrue(response['Location'].startswith('https://serena.example.edu/pahma/staffimages/' + THUMBNAIL))
+        self.urlopen.assert_not_called()
+
+    def test_staff_images_from_collectionspace_stop(self):
+        self.assertEqual(self.get('/staffimages/' + THUMBNAIL).status_code, 403)  # signed out: refused, as before
+        self.sign_in()
+        response = self.get('/staffimages/' + THUMBNAIL)
+        self.assertUnavailable(response)
+        self.assertEqual(response['Cache-Control'], 'private, no-store')
+        self.assertEqual(response['X-Frame-Options'], 'SAMEORIGIN')
+        self.assertNotIn('Access-Control-Allow-Origin', response)
+
+    def test_the_log_line(self):
+        self.assertEqual(self.logged(HTTP_REFERER='https://www.example.org/wiki/Basket'), [
+            'imageserver :: switched off :: - :: %s :: from https://www.example.org/wiki/Basket :: - :: - :: ' % THUMBNAIL])
+
+    def test_the_log_line_without_a_page(self):
+        for page in {}, {'HTTP_REFERER': ''}, {'HTTP_REFERER': 'about:blank'}, {'HTTP_REFERER': 'https://[bad/x'}:
+            with self.subTest(page=page):
+                self.assertIn(':: from - ::', self.logged(**page)[0])
+
+    def test_the_log_has_no_personal_data(self):
+        self.sign_in()
+        written = self.logged(
+            '/imageserver/%s%%3Fname=in-path?name=in-query' % THUMBNAIL, REMOTE_ADDR='192.0.2.1',
+            HTTP_X_FORWARDED_FOR='192.0.2.2', HTTP_USER_AGENT='some-browser',
+            HTTP_REFERER='https://me:secret@www.example.org/mail/me%40example.org/x%3Fq=1?name=in-page#part')
+        self.assertEqual(written, [
+            'imageserver :: switched off :: - :: %s :: from https://www.example.org/mail/-/x :: - :: - :: ' % THUMBNAIL])
+        for page in 'http://192.0.2.3:8080/page', 'http://[2001:db8::1]/page':
+            with self.subTest(page=page):
+                self.assertIn(':: from http://ip-address/page ::', self.logged(HTTP_REFERER=page)[0])
+
+    def test_nothing_can_add_a_line_or_a_field_to_the_log(self):
+        for bad in '\n', '\r\n', '\x0b', '\x1b[0m', '\x85', '\u2028', ' :: ', '%0A', '%0D%0A', '\udce9':
+            with self.subTest(bad=bad), mock.patch.object(views, 'loginfo') as log:
+                request = RequestFactory().get('/', HTTP_REFERER='https://www.example.org/a%sb' % bad)
+                request.user = AnonymousUser()
+                response = views.get_image(request, 'Thumbnail/a%sb' % bad)
+                self.assertEqual(response.status_code, 404)
+                (webapp, line, *rest), _ = log.call_args
+                self.assertTrue(line.isascii() and line.isprintable(), line)
+                self.assertEqual(line.count(' :: '), 3, line)
+                self.assertEqual(len(line.split()), 9, line)
+
+
+class SwitchedOffSetting(SimpleTestCase):
+
+    def load(self, line):
+        config = configparser.RawConfigParser()
+        config.read_string('[info]\nimageunavailable = 404.svg\n' + line)
+        return views.is_switched_off(config)
+
+    def test_missing_means_on(self):
+        self.assertIs(self.load(''), False)
+        self.assertIs(views.is_switched_off(configparser.RawConfigParser()), False)
+
+    def test_values(self):
+        for value in 'yes', 'Yes', 'true', 'on', '1':
+            self.assertIs(self.load('switched_off = %s\n' % value), True, value)
+        for value in 'no', 'No', 'false', 'off', '0':
+            self.assertIs(self.load('switched_off = %s\n' % value), False, value)
+
+    def test_a_value_that_cannot_be_understood_leaves_it_on(self):
+        for value in '', 'y', 'yes # for now', 'maybe':
+            with self.subTest(value=value), mock.patch.object(views, 'loginfo') as log:
+                self.assertIs(self.load('switched_off = %s\n' % value), False)
+                self.assertIn('configuration problem', str(log.call_args))
 
 
 class SerenaLinks(SimpleTestCase):
