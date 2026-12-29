@@ -18,18 +18,21 @@ def getCSID(argType, arg, config):
     objects = dbconn.cursor()
     objects.execute(timeoutcommand)
 
+    # the value is always passed as a query parameter, never formatted into the SQL
     if argType == 'objectnumber':
         query = """SELECT h.name from collectionobjects_common cc
 JOIN hierarchy h on h.id=cc.id
 JOIN misc on (cc.id = misc.id and misc.lifecyclestate <> 'deleted')
-WHERE objectnumber = '%s'""" % arg
+WHERE objectnumber = %s"""
+        params = (arg,)
     elif argType == 'placeName':
         query = """SELECT h.name from places_common pc
 JOIN hierarchy h on h.id=pc.id
 JOIN misc on (pc.id = misc.id and misc.lifecyclestate <> 'deleted')
-WHERE pc.refname ILIKE '%""" + arg + "%%'"
+WHERE pc.refname ILIKE %s"""
+        params = ('%' + arg + '%',)
 
-    objects.execute(query)
+    objects.execute(query, params)
     CSID = objects.fetchone()
     if CSID is not None:
         return CSID[0]
