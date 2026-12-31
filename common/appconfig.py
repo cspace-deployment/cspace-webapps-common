@@ -173,9 +173,11 @@ def loadConfiguration(configFileName):
         prmz.BMAPPERDIR = config.get('search', 'BMAPPERDIR')
         prmz.BMAPPERCONFIGFILE = config.get('search', 'BMAPPERCONFIGFILE')
         prmz.BMAPPERURL = config.get('search', 'BMAPPERURL')
+        # the private S3 bucket that hands map files to Berkeley Mapper (see common/mapfiles.py).
+        # if it isn't set, the portals still work, but the Berkeley Mapper button shows an error.
+        prmz.BMAPPERBUCKET = config.get('search', 'BMAPPERBUCKET', fallback='').strip()
         # SOLRSERVER = config.get('search', 'SOLRSERVER')
         # SOLRCORE = config.get('search', 'SOLRCORE')
-        prmz.LOCALDIR = config.get('search', 'LOCALDIR')
         prmz.SEARCH_QUALIFIERS = config.get('search', 'SEARCH_QUALIFIERS').split(',')
         prmz.SEARCH_QUALIFIERS = [str(x) for x in prmz.SEARCH_QUALIFIERS]
         #prmz.FIELDDEFINITIONS = config.get('search', 'FIELDDEFINITIONS')

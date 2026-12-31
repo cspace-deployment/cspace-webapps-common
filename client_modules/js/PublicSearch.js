@@ -1,5 +1,31 @@
 var Clipboard = require('clipboard');
 
+// open the tab right away, while the browser still counts it as part of the click: opened later, when the
+// map is ready, it can be blocked as a pop-up
+function openBerkeleyMapper(formData) {
+    var mapTab = window.open('', '_blank');
+    if (mapTab) {
+        mapTab.document.write('<p>Making the map...</p>');
+    }
+    var sorry = function () {
+        if (mapTab) {
+            mapTab.close();
+        }
+        alert('Sorry, the map could not be made. Please try again. If it keeps happening, please report it.');
+    };
+    return $.post("../bmapper/", formData).done(function (data) {
+        // anything but an address is a problem, e.g. the sign-in page
+        if (!/^https?:\/\//.test(data)) {
+            sorry();
+        } else if (mapTab) {
+            mapTab.opener = null;
+            mapTab.location.replace(data);
+        } else {
+            window.open(data, '_blank');
+        }
+    }).fail(sorry);
+}
+
 function getFormData(formId) {
     //create requestObj from search form
     var searchForm = $(formId).find(':input').not($('button'));
@@ -350,9 +376,7 @@ $(document).ready(function () {
         });
 
         if ($(this).attr('id') == 'map-bmapper') {
-            $.post("../bmapper/", formData).done(function (data) {
-                window.open(data, '_blank');
-            });
+            openBerkeleyMapper(formData);
             xga('send', 'pageview', undefined, trackingid);
         } else if ($(this).attr('id') == 'map-google') {
             $.post("../gmapper/", formData).done(function (data) {

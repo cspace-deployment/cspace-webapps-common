@@ -10,9 +10,10 @@ from urllib.parse import quote
 from os import path, popen
 from copy import deepcopy
 from cspace_django_site import settings
+from common import mapfiles
 from common.cspace import getConfig
 
-from io import BytesIO
+from io import BytesIO, StringIO
 # disable reportlab code for now
 # from common.table import makeReport
 from django.http import HttpResponse, HttpResponseRedirect
@@ -229,17 +230,18 @@ def setupBMapper(request, requestObject, context, prmz):
     context = doSearch(context, prmz, request)
     mappableitems, numSelected = getMapPoints(context, requestObject)
     context['mapmsg'] = []
-    filename = 'bmapper%s.csv' % datetime.datetime.utcnow().strftime("%Y%m%d%H%M%S")
-    filehandle = open(path.join(prmz.LOCALDIR, filename), 'w')
-    writeCsv(filehandle, getfields('bMapper', 'name', prmz), mappableitems, writeheader=False, csvFormat='bmapper')
-    filehandle.close()
+    # newline='' keeps the line endings that the csv writer chooses
+    mapfile = StringIO(newline='')
+    writeCsv(mapfile, getfields('bMapper', 'name', prmz), mappableitems, writeheader=False, csvFormat='bmapper')
+    # if this fails, so does the request: there is nowhere else the file may go
+    tabfile = mapfiles.share(mapfile.getvalue(), prmz.BMAPPERBUCKET, prmz.BMAPPERDIR)
     context['mapmsg'].append('%s points of the %s selected objects examined had latlongs (%s in result set).' % (
         len(mappableitems), numSelected, context['count']))
     # context['mapmsg'].append('if our connection to berkeley mapper were working, you be able see them plotted there.')
     context['items'] = mappableitems
     bmapperconfigfile = '%s/%s/%s' % (prmz.BMAPPERSERVER, prmz.BMAPPERDIR, prmz.BMAPPERCONFIGFILE)
-    tabfile = '%s/%s/%s' % (prmz.BMAPPERSERVER, prmz.BMAPPERDIR, filename)
-    context['bmapperurl'] = prmz.BMAPPERURL % (tabfile, bmapperconfigfile)
+    # the link has its own '?' and '&'s, so it must be encoded to fit inside this address
+    context['bmapperurl'] = prmz.BMAPPERURL % (quote(tabfile, safe=''), quote(bmapperconfigfile, safe=''))
     return context
     # return HttpResponseRedirect(context['bmapperurl'])
 
